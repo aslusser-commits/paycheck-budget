@@ -161,6 +161,9 @@ async function sync(){let t=LS.get('tok');if(!t){$('#status').textContent='Saved
   const url='https://graph.microsoft.com/v1.0/me/drive/special/approot:/budget.json',h={Authorization:'Bearer '+a};
   const r=await fetch(url,{headers:h});if(!r.ok&&r.status!==404)throw new Error('OneDrive error '+r.status);
   const item=r.ok?await r.json():null;
+  if(!item){ /* asking for the app folder makes OneDrive create it */
+   const f=await fetch('https://graph.microsoft.com/v1.0/me/drive/special/approot',{headers:h});
+   if(!f.ok){const j=await f.json().catch(()=>({}));throw new Error('OneDrive folder '+f.status+' '+(j.error?.message||''))}}
   if(item&&item.eTag!==meta.etag){
    const pull=!meta.dirty||!D.tx.length||confirm('OneDrive has changes from another device, and this device has unsynced changes.\n\nOK: use the OneDrive copy.\nCancel: keep this device\'s copy.');
    if(pull){D=await(await fetch(item['@microsoft.graph.downloadUrl'])).json();meta={etag:item.eTag,dirty:false};LS.set('budget',D);cur=cur||startOf(today());edit=null;render()}
