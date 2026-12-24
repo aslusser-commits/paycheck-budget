@@ -22,7 +22,7 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,t
 </main>
 <script>
 // Paste your Microsoft app (client) ID between the quotes so every device has it.
-    const CLIENT_ID ='509ca024-23fe-4a2d-a0e9-ba47e11d13e6';
+const CLIENT_ID='509ca024-23fe-4a2d-a0e9-ba47e11d13e6';
 const $=s=>document.querySelector(s), esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const money=n=>(n<0?'−$':'$')+Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const cents=n=>Math.round(n*100)/100;
@@ -151,7 +151,7 @@ const b64=a=>btoa(String.fromCharCode(...new Uint8Array(a))).replace(/\+/g,'-').
 async function signIn(){if(!clientId()||!location.protocol.startsWith('http'))return alert('Sign-in needs a client ID and a page opened from a web address (https), not a file.');
  const ver=b64(crypto.getRandomValues(new Uint8Array(32))),state=b64(crypto.getRandomValues(new Uint8Array(12)));sessionStorage.setItem('pkce',JSON.stringify({ver,state}));
  const ch=b64(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(ver)));
- location.href=AUTH+'authorize?'+new URLSearchParams({client_id:clientId(),response_type:'code',redirect_uri:redirect(),scope:SCOPE,state,code_challenge:ch,code_challenge_method:'S256'})}
+ location.href=AUTH+'authorize?'+new URLSearchParams({client_id:clientId(),response_type:'code',prompt:'select_account',redirect_uri:redirect(),scope:SCOPE,state,code_challenge:ch,code_challenge_method:'S256'})}
 async function token(body){const r=await fetch(AUTH+'token',{method:'POST',body:new URLSearchParams({client_id:clientId(),scope:SCOPE,...body})}),j=await r.json();
  if(!r.ok){LS.set('tok',null);throw new Error('Sign in again in Settings')}
  LS.set('tok',{a:j.access_token,r:j.refresh_token,x:Date.now()+(j.expires_in-60)*1000});return j.access_token}
