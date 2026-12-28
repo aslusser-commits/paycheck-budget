@@ -13,12 +13,13 @@ button,.btn{cursor:pointer}button.on{background:var(--brand);color:var(--bg)}
 section{background:var(--card);border-radius:10px;padding:14px;margin-top:12px}
 .hero{border-top:6px solid var(--brand)}.big{font-size:2.6rem;font-weight:700;font-variant-numeric:tabular-nums}
 .item{border-bottom:1px solid var(--line);padding:9px 0}.mute{color:var(--mute);font-size:.88rem}
+.off{opacity:.5}summary{cursor:pointer}.grow{overflow-wrap:anywhere}.pair{border-left:4px solid #0b5cad;padding-left:8px;margin:6px 0}.pp{display:inline-block;background:#0b5cad;color:#fff;font:700 .7rem/1 system-ui;padding:4px 5px;border-radius:4px}
 .good{color:var(--good)}.bad{color:var(--bad)}input[type=number]{width:110px}
 .bar{height:8px;background:var(--line);border-radius:4px;margin-top:5px}.bar i{display:block;height:100%;border-radius:4px;background:var(--brand)}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:7px 3px;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}
 </style></head><body><main>
 <div class="row"><h1 class="grow">Paycheck budget</h1><span id="status" class="mute"></span></div>
-<nav id="nav"></nav><div id="view"></div>
+<div id="warn" class="bad" role="alert"></div><nav id="nav"></nav><div id="view"></div>
 </main>
 <script>
 // Paste your Microsoft app (client) ID between the quotes so every device has it.
@@ -28,9 +29,13 @@ const money=n=>(n<0?'−$':'$')+Math.abs(n).toLocaleString('en-US',{minimumFract
 const cents=n=>Math.round(n*100)/100;
 const LS={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){$('#status').textContent='This browser is not saving data'}}};
 const DEF=['Income','Groceries','Dining','Gas','Shopping','Household','Utilities','Insurance','Phone','Medical','School','Entertainment','Giving','Savings','Credit card payment','Other','Transfers'];
-let D=LS.get('budget')||{cats:DEF,tx:[],bud:{},rules:{},anchor:'2026-12-04'};
-let meta=LS.get('bmeta')||{etag:null,dirty:false};
-let tab='Budget', cur=null, edit=null, find='', F={by:'Biweekly',year:'All',cat:'All'}, edits=0, busy=false, timer;
+let D={cats:DEF,tx:[],bud:{},rules:{},anchor:'2026-12-04'}, meta={etag:null,dirty:false}, db=null;
+/* budget data lives in IndexedDB; data and sync state are written together */
+const warn=m=>{$('#warn').textContent=m||'This device could not save your latest change. Download a backup from Settings and free up storage space.'};
+const openDB=()=>new Promise((ok,no)=>{const q=indexedDB.open('paycheck',1);q.onupgradeneeded=()=>q.result.createObjectStore('kv');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+const readDB=()=>new Promise((ok,no)=>{const q=db.transaction('kv').objectStore('kv').get('state');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+const persist=()=>new Promise(done=>{const fail=()=>{warn();done(false)};try{const x=db.transaction('kv','readwrite');x.objectStore('kv').put({D,meta},'state');x.oncomplete=()=>{$('#warn').textContent='';done(true)};x.onabort=fail}catch(e){fail()}});
+let tab='Budget', cur=null, edit=null, find='', F={by:'Biweekly',year:'All',cat:'All',src:'All'}, edits=0, busy=false, timer;
 
 /* dates: biweekly periods counted from a payday */
 const day=s=>Date.parse(s+'T00:00:00Z')/864e5, iso=n=>new Date(n*864e5).toISOString().slice(0,10);
@@ -40,7 +45,7 @@ const today=()=>{const d=new Date();return iso(Date.UTC(d.getFullYear(),d.getMon
 const range=s=>nice(s)+' to '+nice(iso(day(s)+13));
 
 /* categories */
-const RULES=[['Transfers',/round-?up|transfer (to|from) share|from share|to share|to slusser|from jandvic/],['Credit card payment',/chase credit|credit crd/],['Gas',/kroger fuel|marathon|speedway|shell|sunoco|gasbuddy/],['Income',/payroll|doordash, inc|doordash i|mobile +deposit/],['Groceries',/kroger|wal-?mart|wm super|aldi|sams ?club|dorothy lane|dollar-general/],['Dining',/dunkin|chick-fil|mcdonald|wendy|culver|chili|roadhouse|longhorn|cracker barrel|panda|mcalister|caesars|hibachi|rancho|grill|tavern|italian|doordash/],['School',/ecampus|sinclair|wsu|raider/],['Insurance',/erie|ins_paymt|insurance/],['Utilities',/aes ohio|water|utilit/],['Phone',/t-mobile|verizon/],['Medical',/cvs|pharmacy/],['Entertainment',/amc |kindle|ymca/],['Giving',/food for the hungry|church/],['Household',/tractor|harbor freight|home center|petsmart/],['Shopping',/amazon|t ?j maxx|goodwill|kohl|hobbylobby|boot barn/],['Savings',/vmc|investment/]];
+const RULES=[['Entertainment',/hulu|spotify|netflix|roku|apple services|ancestry/],['Giving',/inca link/],['Household',/chewy|lowes/],['Medical',/weightwatchers/],['Shopping',/ebay/],['Transfers',/round-?up|transfer (to|from) share|from share|to share|to slusser|from jandvic/],['Credit card payment',/chase credit|credit crd/],['Gas',/kroger fuel|marathon|speedway|shell|sunoco|gasbuddy/],['Income',/payroll|doordash, inc|doordash i|mobile +deposit/],['Groceries',/kroger|wal-?mart|wm super|aldi|sams ?club|dorothy lane|dollar-general/],['Dining',/dunkin|chick-fil|mcdonald|wendy|culver|chili|roadhouse|longhorn|cracker barrel|panda|mcalister|caesars|hibachi|rancho|grill|tavern|italian|doordash/],['School',/ecampus|sinclair|wsu|raider/],['Insurance',/erie|ins_paymt|insurance/],['Utilities',/aes ohio|water|utilit/],['Phone',/t-mobile|verizon/],['Medical',/cvs|pharmacy/],['Entertainment',/amc |kindle|ymca/],['Giving',/food for the hungry|church/],['Household',/tractor|harbor freight|home center|petsmart/],['Shopping',/amazon|t ?j maxx|goodwill|kohl|hobbylobby|boot barn/],['Savings',/vmc|investment/]];
 const keyOf=n=>/paypal|venmo|deposit|withdrawal/i.test(n)?'':n.toLowerCase().replace(/amazon.*/,'amazon').replace(/[^a-z ]+/g,' ').trim().split(/\s+/).slice(0,2).join(' ');
 function guess(t){const k=keyOf(t.n);if(k&&D.rules[k]&&D.cats.includes(D.rules[k]))return D.rules[k];
  const s=(t.n+' '+t.raw).toLowerCase(), hit=RULES.find(r=>r[1].test(s)&&D.cats.includes(r[0])&&!(r[0]==='Income'&&t.amt<0));
@@ -49,7 +54,12 @@ const parts=t=>t.split||[{c:t.cat,a:Math.abs(t.amt)}];
 /* signed total per category (money in is positive) */
 function totals(list){const o={};list.forEach(t=>parts(t).forEach(p=>o[p.c]=cents((o[p.c]||0)+p.a*Math.sign(t.amt))));return o}
 function flow(list){const o=totals(list);let inc=0,exp=0;for(const c in o){if(c==='Income')inc+=o[c];else if(c!=='Transfers')exp-=o[c]}return{inc:cents(inc),exp:cents(exp),o}}
-const inPeriod=s=>D.tx.filter(t=>startOf(t.date)===s);
+/* All: PayPal entries stand in for the bank rows they replace. Wright-Patt: the bank's own rows. */
+const swapped=t=>t.replaced&&D.tx.some(x=>x.id===t.replaced&&!x.deleted);
+function live(src){const on=D.tx.filter(t=>!t.deleted);if(src==='PayPal')return on.filter(t=>t.src==='pp');
+ if(src==='Wright-Patt')return on.filter(t=>!t.src).map(b=>{const p=b.replaced&&on.find(x=>x.id===b.replaced);return p?{...b,cat:p.cat,split:Math.abs(p.amt)===Math.abs(b.amt)?p.split:undefined}:b});
+ return on.filter(t=>!swapped(t))}
+const inPeriod=s=>live().filter(t=>startOf(t.date)===s);
 const bud=s=>D.bud[s]||{a:{},pay:0,roll:false};
 const setBud=s=>D.bud[s]||(D.bud[s]={a:{},pay:0,roll:false});
 function carryInto(s){const all=[...D.tx.map(t=>startOf(t.date)),...Object.keys(D.bud)].sort();let c=0;
@@ -62,9 +72,36 @@ function parseCSV(x){const R=[];let r=[],v='',q=false;x=x.replace(/^\uFEFF/,'');
   else if(c==='"')q=true;else if(c===','){r.push(v);v=''}
   else if(c==='\n'){r.push(v);R.push(r);r=[];v=''}else if(c!=='\r')v+=c}
  if(v||r.length){r.push(v);R.push(r)}return R}
-function importCSV(text){const R=parseCSV(text),h=R.findIndex(r=>r[0]==='Transaction Number');
+const gap=(a,b)=>day(a)-day(b);
+let queue=[];
+const openBank=()=>D.tx.filter(b=>!b.src&&!b.replaced&&!b.deleted&&b.amt<0);
+function link(t,b){t.date=b.date;b.replaced=t.id;if(b.manual){t.cat=b.cat;t.manual=true}if(b.split&&b.amt===t.amt)t.split=b.split}
+/* money moved from PayPal to the bank was already counted as a PayPal deposit */
+function reconcile(){const used=new Set();(D.wd||[]).forEach(w=>{const b=D.tx.find(x=>!x.src&&!x.deleted&&!used.has(x.id)&&x.amt===w.amt&&/paypal/i.test(x.raw)&&gap(x.date,w.date)>=-1&&gap(x.date,w.date)<=7);
+ if(b){used.add(b.id);if(!b.manual&&!b.split)b.cat='Transfers'}})}
+function importPayPal(R){const h=R[0].map(x=>x.trim()),have=new Set([...D.tx.map(t=>t.id),...(D.del||[])]),pay=[];let already=0,gone=0,dep=0,old=0,matched=0;
+ const first=D.tx.filter(t=>!t.src).map(t=>t.date).sort()[0];D.wd=D.wd||[];queue=[];
+ R.slice(1).forEach(r=>{const g=n=>(r[h.indexOf(n)]||'').trim(),m=g('Date').split('/'),amt=parseFloat((g('Total')||g('Amount')||g('Gross')).replace(/,/g,''));
+  if(m.length!==3||!amt||g('Status')!=='Completed'||g('Currency')!=='USD')return;
+  const date=`${m[2]}-${m[0].padStart(2,'0')}-${m[1].padStart(2,'0')}`,id='pp:'+g('Transaction ID'),type=g('Type'),name=g('Name');
+  if(/Withdrawal/.test(type)){if(amt<0&&!D.wd.some(w=>w.id===id))D.wd.push({id,date,amt:-amt});return}
+  if(have.has(id)){D.tx.some(t=>t.id===id)?already++:gone++;return}
+  if(!name||/^PayPal/.test(name)||/Authorization|Hold|Deposit|Reversal|Void/.test(type))return;
+  const item=g('Item Title'),t={id,src:'pp',date,ppDate:date,n:name+(item?': '+item:''),raw:name+' '+item+' '+type,amt};
+  if(amt>0){t.cat='Income';D.tx.push(t);dep++}else{t.cat=guess(t);pay.push(t)}});
+ pay.forEach(t=>{const b=openBank().filter(b=>/paypal/i.test(b.raw)&&b.amt===t.amt&&gap(b.date,t.date)>=-2&&gap(b.date,t.date)<=7).sort((x,y)=>Math.abs(gap(x.date,t.date))-Math.abs(gap(y.date,t.date)))[0];
+  if(b){link(t,b);D.tx.push(t);matched++}else if(!first||gap(first,t.date)>7)old++;else queue.push(t)});
+ reconcile();D.tx.sort((a,b)=>b.date.localeCompare(a.date));tab='Transactions';edit=null;form=null;find='';F.src='All';
+ const ids=new Set(R.slice(1).map(r=>'pp:'+(r[h.indexOf('Transaction ID')]||'').trim())),newest=D.tx.find(t=>ids.has(t.id));if(newest)cur=startOf(newest.date);save();render();
+ alert(`PayPal: ${matched} matched, ${dep} deposits added, ${queue.length} need your choice. ${already} were already imported.`+(gone?` ${gone} removed earlier were skipped. To bring them back, use Settings.`:'')+(newest?` Showing the period of ${nice(newest.date)}.`:'')+(old?` ${old} payments are older than your bank data and were left out. Import older bank CSVs, then this PayPal file again.`:''))}
+function askView(){const t=queue[0];if(!t)return'';
+ const list=openBank().filter(b=>Math.abs(gap(b.date,t.date))<=15).sort((a,b)=>/paypal/i.test(b.raw)-/paypal/i.test(a.raw)||Math.abs(a.amt-t.amt)-Math.abs(b.amt-t.amt));
+ return `<section class="hero"><b>Which bank transaction does this replace?</b> <span class="mute">${queue.length} to review</span><p>${icon} ${esc(t.n)}, ${money(t.amt)}, ${nice(t.date)}</p><div class="row"><select id="pick" class="grow">${list.map(b=>`<option value="${esc(b.id)}">${nice(b.date)}, ${money(b.amt)}, ${esc(b.n)}</option>`).join('')}</select><button data-act="replace">Replace</button><button data-act="alone">None, add it on its own</button><button data-act="skip">Skip</button><button data-act="skipall">Skip all</button></div></section>`}
+const icon='<span class="pp" role="img" aria-label="PayPal" title="PayPal">PP</span>';
+const srcPick=()=>`<select data-f="src" aria-label="Source">${['All','PayPal','Wright-Patt'].map(x=>`<option value="${x}"${x===F.src?' selected':''}>${x==='All'?'Both':x}</option>`).join('')}</select>`;
+function importCSV(text){const R=parseCSV(text);if(R[0]?.includes('Transaction ID'))return importPayPal(R);const h=R.findIndex(r=>r[0]==='Transaction Number');
  if(h<0)return alert('This file has no "Transaction Number" header. Export CSV from Wright-Patt and try again.');
- const col=n=>R[h].indexOf(n),seen={},have=new Set(D.tx.map(t=>t.id));let added=0,last;
+ const col=n=>R[h].indexOf(n),seen={},have=new Set([...D.tx.map(t=>t.id),...(D.del||[])]);let added=0,last;
  R.slice(h+1).forEach(r=>{const get=n=>(r[col(n)]||'').trim(),m=get('Date').split('/');if(m.length!==3)return;
   const tn=get('Transaction Number');seen[tn]=(seen[tn]||0)+1;const id=tn+'#'+seen[tn];if(have.has(id))return;
   const amt=parseFloat((get('Amount Credit')||get('Amount Debit')).replace(/,/g,''));if(!amt)return;
@@ -72,7 +109,7 @@ function importCSV(text){const R=parseCSV(text),h=R.findIndex(r=>r[0]==='Transac
   const n=(co?co[1]:memo.replace(/ Date \d\d\/\d\d\/\d\d.*| Internet Access.*/,''))||desc;
   const t={id,date:`${m[2]}-${m[0].padStart(2,'0')}-${m[1].padStart(2,'0')}`,n,raw:desc+' '+memo,amt};
   t.cat=guess(t);D.tx.push(t);added++;if(!last||t.date>last)last=t.date});
- D.tx.sort((a,b)=>b.date.localeCompare(a.date));if(last)cur=startOf(last);save();render();
+ reconcile();D.tx.sort((a,b)=>b.date.localeCompare(a.date));if(last)cur=startOf(last);save();render();
  alert(added+' new transactions imported. Ones already here were skipped.')}
 
 /* screens */
@@ -86,28 +123,40 @@ function budgetView(){const b=bud(cur),f=flow(inPeriod(cur)),carry=carryInto(cur
 <section>${D.cats.filter(c=>c!=='Income'&&c!=='Transfers').map(c=>{const spent=cents(-(f.o[c]||0)),plan=b.a[c]||0,rem=cents(plan-spent);
  return `<div class="item"><div class="row"><span class="grow">${esc(c)}<div class="mute">Spent ${money(spent)}, <span class="${rem<0?'bad':''}">${rem<0?money(-rem)+' over':money(rem)+' left'}</span></div></span><input type="number" step="0.01" min="0" placeholder="Budget" aria-label="Budget for ${esc(c)}" data-bud="${esc(c)}" value="${plan||''}"></div><div class="bar"><i style="width:${plan?Math.max(0,Math.min(100,spent/plan*100)):spent>0?100:0}%;${rem<0?'background:var(--bad)':''}"></i></div></div>`}).join('')}
 <div class="row" style="margin-top:12px"><input id="newcat" class="grow" placeholder="New category"><button data-act="addcat">Add category</button></div></section>`}
-function txRow(t){const i=D.tx.indexOf(t);let h=`<div class="item"><div class="row"><span class="grow">${esc(t.n)}<div class="mute">${nice(t.date)}</div></span><b class="${t.amt>0?'good':''}">${money(t.amt)}</b>`;
+let form=null, armed=null;
+function formView(t){return `<div class="row" style="margin-top:6px"><input type="date" id="f-date" aria-label="Date" value="${t?t.date:today()}"><input id="f-name" class="grow" placeholder="Description" value="${t?esc(t.n):''}"><input type="number" step="0.01" min="0" id="f-amt" placeholder="Amount" value="${t?Math.abs(t.amt):''}"><select id="f-dir" aria-label="Direction"><option value="-1">Money out</option><option value="1"${t&&t.amt>0?' selected':''}>Money in</option></select>${t&&t.split?'':`<select id="f-cat" aria-label="Category">${t?'':'<option value="">Auto category</option>'}${opts(D.cats,t&&t.cat)}</select>`}<input id="f-note" class="grow" placeholder="Note" aria-label="Note" value="${esc(t?.note||'')}"><button data-act="keep">Save</button><button data-act="cancel">Cancel</button>${t?'<button data-act="del" class="bad">Delete</button>':''}</div>`}
+/* each replaced bank row sits directly under the PayPal row that replaced it */
+function rows(list){const used=new Set();return list.map(t=>{if(used.has(t.id))return'';
+ const b=t.src==='pp'&&list.find(x=>x.replaced===t.id);if(b){used.add(b.id);return `<div class="pair">${txRow(t)}${txRow(b)}</div>`}
+ if(t.replaced&&list.some(x=>x.id===t.replaced))return'';return txRow(t)}).join('')}
+const fold=(x,label='')=>x.length>50?`<details><summary>${label}${esc(x.slice(0,50))}…</summary>…${esc(x.slice(50))}</details>`:`<div>${label}${esc(x)}</div>`;
+const bankNote=t=>!t.src&&t.raw.match(/Internet Access \d\d\/\d\d\/\d{4} \d\d:\d\d \d+(?!\d)[\s-]*(\S.*)$/)?.[1]||'';
+const notes=t=>`<div class="mute">${bankNote(t)?fold(bankNote(t),'Bank note: '):''}${t.note?fold(t.note,'Note: '):''}</div>`;
+function txRow(t){const i=D.tx.indexOf(t);const gone=t.deleted?'deleted':swapped(t)?'replaced by PayPal':'';
+ if(gone)return `<div class="item off"><div class="row"><span class="grow">${t.src==='pp'?icon+' ':''}${fold(t.n)}<div class="mute">${nice(t.date)}, ${gone}</div>${notes(t)}</span><s>${money(t.amt)}</s><button data-act="${t.deleted?'restore':'unlink'}" data-i="${i}">${t.deleted?'Undo delete':'Unmatch'}</button></div></div>`;let h=`<div class="item"><div class="row"><span class="grow">${t.src==='pp'?icon+' ':''}${fold(t.n)}<div class="mute">${nice(t.date)}</div>${notes(t)}</span><b class="${t.amt>0?'good':''}">${money(t.amt)}</b>`;
  h+=t.split?`<span class="mute">${t.split.map(p=>esc(p.c)+' '+money(p.a)).join(', ')}</span>`:`<select data-cat="${i}" aria-label="Category">${opts(D.cats,t.cat)}</select>`;
- h+=`<button data-act="split" data-i="${i}">${t.split?'Edit split':'Split'}</button></div>`;
+ h+=`<button data-act="split" data-i="${i}">${t.split?'Edit split':'Split'}</button><button data-act="edit" data-i="${i}">Edit</button></div>`;
+ if(form===t.id)h+=formView(t);
  if(edit&&edit.i===i){const rest=cents(Math.abs(t.amt)-edit.p.reduce((x,p)=>x+p.a,0));
   h+=edit.p.map((p,j)=>`<div class="row" style="margin-top:6px"><select data-sc="${j}">${opts(D.cats,p.c)}</select><input type="number" step="0.01" min="0" data-sa="${j}" value="${p.a||''}"><button data-act="rm" data-i="${j}">Remove</button></div>`).join('');
   h+=`<div class="row" style="margin-top:6px"><span class="grow ${rest?'bad':'good'}">${money(rest)} still to assign</span><button data-act="more">Add line</button><button data-act="unsplit">Remove split</button><button data-act="savesplit">Save split</button></div>`}
  return h+'</div>'}
-const txView=()=>`<section class="row"><button data-act="prev">‹</button><b class="grow">${range(cur)}</b><button data-act="next">›</button><label class="btn">Import CSV<input type="file" id="csv" accept=".csv,text/csv" hidden></label><input id="find" class="grow" placeholder="Search this period" value="${esc(find)}"></section>
-<section>${inPeriod(cur).filter(t=>(t.n+parts(t).map(p=>p.c)).toLowerCase().includes(find.toLowerCase())).map(txRow).join('')||'No transactions here. Import a CSV or move to another pay period.'}</section>`;
+const txView=()=>`${askView()}<section class="row">${srcPick()}<button data-act="prev">‹</button><b class="grow">${range(cur)}</b><button data-act="next">›</button><button data-act="new">Add transaction</button><label class="btn">Import CSV<input type="file" id="csv" accept=".csv,text/csv" hidden></label><input id="find" class="grow" placeholder="Search this period" value="${esc(find)}">${form==='new'?formView():''}</section>
+<section>${rows(D.tx.filter(t=>startOf(t.date)===cur&&(F.src==='All'||(F.src==='PayPal'?t.src==='pp':!t.src))&&([t.n,t.note,bankNote(t)].join(' ')+parts(t).map(p=>p.c)).toLowerCase().includes(find.toLowerCase())))||'No transactions here. Import a CSV or move to another pay period.'}</section>`;
 function summaryView(){const years=[...new Set(D.tx.map(t=>t.date.slice(0,4)))],g={};
- D.tx.filter(t=>F.year==='All'||t.date.startsWith(F.year)).forEach(t=>{const k=F.by==='Biweekly'?startOf(t.date):t.date.slice(0,F.by==='Monthly'?7:4);(g[k]=g[k]||[]).push(t)});
+ live(F.src).filter(t=>F.year==='All'||t.date.startsWith(F.year)).forEach(t=>{const k=F.by==='Biweekly'?startOf(t.date):t.date.slice(0,F.by==='Monthly'?7:4);(g[k]=g[k]||[]).push(t)});
  const rows=Object.keys(g).sort().reverse().map(k=>{const f=flow(g[k]);return{k,inc:F.cat==='All'?f.inc:0,exp:F.cat==='All'?f.exp:cents(-(f.o[F.cat]||0))}});
  const max=Math.max(1,...rows.flatMap(r=>[r.inc,r.exp])),all=F.cat==='All';
  const sum=k=>cents(rows.reduce((x,r)=>x+r[k],0));
  const line=(label,r)=>`<tr><td>${label}</td>${all?`<td class="good">${money(r.inc)}</td>`:''}<td>${money(r.exp)}</td>${all?`<td class="${r.inc<r.exp?'bad':'good'}">${money(cents(r.inc-r.exp))}</td>`:''}</tr>`;
  const cats=totals(Object.values(g).flat());
- return `<section class="row"><select data-f="by">${opts(['Biweekly','Monthly','Yearly'],F.by)}</select><select data-f="year">${opts(['All',...years],F.year)}</select><select data-f="cat">${opts(['All',...D.cats.filter(c=>c!=='Income'&&c!=='Transfers')],F.cat)}</select></section>
+ return `<section class="row">${srcPick()}<select data-f="by">${opts(['Biweekly','Monthly','Yearly'],F.by)}</select><select data-f="year">${opts(['All',...years],F.year)}</select><select data-f="cat">${opts(['All',...D.cats.filter(c=>c!=='Income'&&c!=='Transfers')],F.cat)}</select></section>
 <section style="overflow-x:auto"><table><tr><th>Period</th>${all?'<th>Income</th>':''}<th>Expenses</th>${all?'<th>Net</th>':''}</tr>${rows.map(r=>line((F.by==='Biweekly'?nice(r.k):r.k)+`<div class="bar" style="min-width:60px"><i style="width:${Math.max(0,r.exp/max*100)}%"></i></div>`,r)).join('')}${line('<b>Total</b>',{inc:sum('inc'),exp:sum('exp')})}</table></section>
 <section><b>Spending by category</b>${Object.entries(cats).filter(([c])=>c!=='Income'&&c!=='Transfers').sort((a,b)=>a[1]-b[1]).map(([c,v])=>`<div class="row item"><span class="grow">${esc(c)}</span>${money(-v)}</div>`).join('')}</section>`}
 const setView=()=>`<section><b>OneDrive</b><p class="mute">Redirect URI to register: ${esc(location.origin+location.pathname)}</p>
 <div class="row"><input id="cid" class="grow" placeholder="Application (client) ID" value="${esc(clientId())}"><button data-act="signin">Sign in and sync</button></div></section>
 <section><b>Pay schedule</b><p><label>Any payday <input type="date" id="anchor" value="${D.anchor}"></label></p><p class="mute">Set this before you enter budgets. Changing it moves the period boundaries.</p></section>
+<section><b>Transactions removed by an earlier version</b><div class="row"><button data-act="undelete">Allow them to be imported again</button></div></section>
 <section><b>Backup</b><div class="row"><button data-act="export">Download backup</button><label class="btn">Restore backup<input type="file" id="restore" accept=".json" hidden></label></div></section>`;
 function render(){$('#nav').innerHTML=['Budget','Transactions','Summary','Settings'].map(n=>`<button data-tab="${n}" class="${n===tab?'on':''}">${n}</button>`).join('');
  $('#view').innerHTML=({Budget:budgetView,Transactions:txView,Summary:summaryView,Settings:setView})[tab]()}
@@ -119,6 +168,21 @@ document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el
  else if(a==='copy'){const p=Object.keys(D.bud).filter(k=>k<cur&&Object.keys(D.bud[k].a).length).sort().pop();if(!p)return alert('There is no earlier budget to copy.');D.bud[cur]=structuredClone(D.bud[p]);save()}
  else if(a==='addcat'){const v=$('#newcat').value.trim();if(!v||D.cats.includes(v))return;D.cats.splice(D.cats.length-1,0,v);save()}
  else if(a==='split'){const t=D.tx[i];edit={i,p:structuredClone(t.split||[{c:t.cat,a:Math.abs(t.amt)},{c:'Other',a:0}])}}
+ else if(a==='replace'||a==='alone'){const t=queue[0],b=a==='replace'&&D.tx.find(x=>x.id===$('#pick').value);if(a==='replace'&&!b)return;queue.shift();if(b)link(t,b);D.tx.push(t);D.tx.sort((x,y)=>y.date.localeCompare(x.date));edit=null;save()}
+ else if(a==='skip')queue.shift();
+ else if(a==='skipall')queue=[];
+ else if(a==='unlink'){const b=D.tx[i];D.tx=D.tx.filter(x=>x.id!==b.replaced);delete b.replaced;edit=null;save()}
+ else if(a==='new'){form='new';edit=null}
+ else if(a==='edit'){armed=null;form=D.tx[i].id;edit=null}
+ else if(a==='cancel')form=armed=null;
+ else if(a==='keep'){const date=$('#f-date').value,n=$('#f-name').value.trim(),amt=cents(Math.abs(+$('#f-amt').value)*+$('#f-dir').value),c=$('#f-cat')?.value;
+  if(!date||!n||!amt)return alert('Enter a date, description and amount.');
+  let t=D.tx.find(x=>x.id===form);if(!t){t={id:'m:'+Date.now(),src:'man',raw:'',n,amt};t.cat=c||guess(t);D.tx.push(t)}
+  if(t.split&&t.amt!==amt){delete t.split;alert('The amount changed, so the split was removed.')}
+  Object.assign(t,{date,n,amt,manual:true,note:$('#f-note').value.trim()});if(c)t.cat=c;D.tx.sort((x,y)=>y.date.localeCompare(x.date));cur=startOf(date);form=null;edit=null;save()}
+ else if(a==='del'){const t=D.tx.find(x=>x.id===form);if(!t)return;if(armed!==t.id){armed=t.id;el.textContent='Tap again to delete';return}armed=null;t.deleted=true;form=null;edit=null;save()}
+ else if(a==='undelete'){D.del=[];save();alert('Now import the CSV file again.')}
+ else if(a==='restore'){delete D.tx[i].deleted;edit=null;save()}
  else if(a==='more')edit.p.push({c:'Other',a:0});
  else if(a==='rm')edit.p.splice(i,1);
  else if(a==='unsplit'){delete D.tx[edit.i].split;edit=null;save()}
@@ -143,7 +207,7 @@ document.addEventListener('change',e=>{const el=e.target,d=el.dataset,v=el.value
  render()});
 
 /* storage: this device first, then OneDrive (Microsoft Graph, app folder only) */
-function save(){edits++;meta.dirty=true;LS.set('budget',D);LS.set('bmeta',meta);clearTimeout(timer);timer=setTimeout(sync,1500)}
+function save(){edits++;meta.dirty=true;persist();clearTimeout(timer);timer=setTimeout(sync,1500)}
 const clientId=()=>CLIENT_ID||LS.get('cid')||'';
 const AUTH='https://login.microsoftonline.com/common/oauth2/v2.0/', SCOPE='Files.ReadWrite.AppFolder offline_access';
 const redirect=()=>location.origin+location.pathname;
@@ -166,13 +230,20 @@ async function sync(){let t=LS.get('tok');if(!t){$('#status').textContent='Saved
    if(!f.ok){const j=await f.json().catch(()=>({}));throw new Error('OneDrive folder '+f.status+' '+(j.error?.message||''))}}
   if(item&&item.eTag!==meta.etag){
    const pull=!meta.dirty||!D.tx.length||confirm('OneDrive has changes from another device, and this device has unsynced changes.\n\nOK: use the OneDrive copy.\nCancel: keep this device\'s copy.');
-   if(pull){D=await(await fetch(item['@microsoft.graph.downloadUrl'])).json();meta={etag:item.eTag,dirty:false};LS.set('budget',D);cur=cur||startOf(today());edit=null;render()}
+   if(pull){D=await(await fetch(item['@microsoft.graph.downloadUrl'])).json();meta={etag:item.eTag,dirty:false};persist();cur=cur||startOf(today());edit=null;render()}
    else{meta.etag=item.eTag;meta.dirty=true}}
   if(meta.dirty||!item){const n=edits,p=await fetch(url+':/content',{method:'PUT',headers:{...h,'Content-Type':'application/json',...(item?{'If-Match':item.eTag}:{})},body:JSON.stringify(D)});
    if(!p.ok)throw new Error('Upload failed '+p.status);meta={etag:(await p.json()).eTag,dirty:n!==edits}}
-  LS.set('bmeta',meta);$('#status').textContent='Synced to OneDrive'
+  await persist();$('#status').textContent='Synced to OneDrive'
  }catch(e){$('#status').textContent='Not synced: '+e.message}busy=false}
-async function start(){cur=startOf(today());render();
+async function start(){
+ try{db=await openDB();const rec=await readDB();
+  if(rec){D=rec.D;meta=rec.meta}
+  else{const old=LS.get('budget'); /* move data saved by the earlier version */
+   if(old){D=old;meta=LS.get('bmeta')||meta;if(await persist()){localStorage.removeItem('budget');localStorage.removeItem('bmeta')}}}
+ }catch(e){return warn('Could not open saved data on this device. Nothing was changed. Close other tabs of this app and reload.')}
+ if(navigator.storage?.persist)navigator.storage.persist();
+ cur=startOf(today());render();
  const q=new URLSearchParams(location.search),p=JSON.parse(sessionStorage.getItem('pkce')||'null');
  if(q.get('code')&&p&&q.get('state')===p.state){try{await token({grant_type:'authorization_code',code:q.get('code'),redirect_uri:redirect(),code_verifier:p.ver})}catch(e){alert('Sign-in failed. Check the client ID and redirect URI.')}history.replaceState(null,'',redirect())}
  sync()}
