@@ -13,7 +13,7 @@ button,.btn{cursor:pointer}button.on{background:var(--brand);color:var(--bg)}
 section{background:var(--card);border-radius:10px;padding:14px;margin-top:12px}
 .hero{border-top:6px solid var(--brand)}.big{font-size:2.6rem;font-weight:700;font-variant-numeric:tabular-nums}
 .item{border-bottom:1px solid var(--line);padding:9px 0}.mute{color:var(--mute);font-size:.88rem}
-.off{opacity:.5}summary{cursor:pointer}.grow{overflow-wrap:anywhere}.pair{border-left:4px solid #0b5cad;padding-left:8px;margin:6px 0}.pp{display:inline-block;background:#0b5cad;color:#fff;font:700 .7rem/1 system-ui;padding:4px 5px;border-radius:4px}
+.off{opacity:.5}.amz{display:inline-block;background:#232f3e;color:#fff;font:700 .8rem/1 system-ui;padding:3px 7px 5px;border-radius:4px}a{color:var(--brand)}.wm{display:inline-block;background:#ffd23f;color:#14261f;font:700 .75rem/1 system-ui;padding:4px 6px;border-radius:50%}summary{cursor:pointer}.grow{overflow-wrap:anywhere}.pair{border-left:4px solid #0b5cad;padding-left:8px;margin:6px 0}.pp{display:inline-block;background:#0b5cad;color:#fff;font:700 .7rem/1 system-ui;padding:4px 5px;border-radius:4px}
 .good{color:var(--good)}.bad{color:var(--bad)}input[type=number]{width:110px}
 .bar{height:8px;background:var(--line);border-radius:4px;margin-top:5px}.bar i{display:block;height:100%;border-radius:4px;background:var(--brand)}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:7px 3px;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}
@@ -99,7 +99,33 @@ function askView(){const t=queue[0];if(!t)return'';
  return `<section class="hero"><b>Which bank transaction does this replace?</b> <span class="mute">${queue.length} to review</span><p>${icon} ${esc(t.n)}, ${money(t.amt)}, ${nice(t.date)}</p><div class="row"><select id="pick" class="grow">${list.map(b=>`<option value="${esc(b.id)}">${nice(b.date)}, ${money(b.amt)}, ${esc(b.n)}</option>`).join('')}</select><button data-act="replace">Replace</button><button data-act="alone">None, add it on its own</button><button data-act="skip">Skip</button><button data-act="skipall">Skip all</button></div></section>`}
 const icon='<span class="pp" role="img" aria-label="PayPal" title="PayPal">PP</span>';
 const srcPick=()=>`<select data-f="src" aria-label="Source">${['All','PayPal','Wright-Patt'].map(x=>`<option value="${x}"${x===F.src?' selected':''}>${x==='All'?'Both':x}</option>`).join('')}</select>`;
-function importCSV(text){const R=parseCSV(text);if(R[0]?.includes('Transaction ID'))return importPayPal(R);const h=R.findIndex(r=>r[0]==='Transaction Number');
+/* Walmart order report: attach each order's link to the bank charge with the same total */
+function importWalmart(R,h){const H=R[h].map(x=>x.replace(/\s+/g,' ').trim()),col=n=>H.indexOf(n);let found=0,had=0,none=0,last;
+ if(col('Grand Total')<0||col('Order Date')<0)return alert('This Walmart file is missing the Order Date or Grand Total column.');
+ R.slice(h+1).forEach(r=>{const url=r.map(x=>x.trim()).find(x=>x.startsWith('https://www.walmart.com/')),amt=parseFloat((r[col('Grand Total')]||'').replace(/[$,]/g,'')),d=new Date(r[col('Order Date')]+' UTC');
+  if(!url||!(amt>0)||isNaN(d))return;const date=d.toISOString().slice(0,10);
+  if(D.tx.some(t=>t.wm===url)){had++;return}
+  const t=D.tx.filter(t=>!t.src&&!t.deleted&&!t.wm&&cents(t.amt+amt)===0&&/wal-?mart|wm super/i.test(t.n+' '+t.raw)&&day(t.date)-day(date)>=-1&&day(t.date)-day(date)<=10).sort((a,b)=>Math.abs(day(a.date)-day(date))-Math.abs(day(b.date)-day(date)))[0];
+  if(!t){none++;return}t.wm=url;found++;if(!last||t.date>last)last=t.date});
+ if(last){cur=startOf(last);tab='Transactions';edit=form=null;find='';F.src=F.tcat='All';save();render()}
+ alert(`Walmart: ${found} orders linked, ${had} already linked, ${none} with no matching bank charge.`)}
+const wmIcon='<span class="wm" role="img" aria-label="Walmart" title="Walmart">W</span> ';
+const wmLink=t=>t.wm?.startsWith('https://www.walmart.com/')?`<div><a href="${esc(t.wm)}" target="_blank" rel="noopener">View Walmart order</a></div>`:'';
+/* Amazon order history: one row per item. A bank charge can be a shipment, an order or a single item. */
+function importAmazon(R){const H=R[0].map(x=>x.trim()),first=D.tx.filter(t=>!t.src).map(t=>t.date).sort()[0];if(!first)return alert('Import your bank CSV first.');
+ const items=R.slice(1).map(r=>{const g=n=>(r[H.indexOf(n)]||'').trim();return{order:g('Order ID'),amt:parseFloat(g('Total Amount').replace(/[$,']/g,'')),ship:g('Ship Date').slice(0,10),sub:g('Shipment Item Subtotal'),name:g('Product Name'),asin:g('ASIN')}})
+  .filter(x=>x.amt>0&&/^\d{4}-/.test(x.ship)&&day(x.ship)>=day(first)-6);
+ items.forEach(x=>x.key=[x.order,x.asin,x.amt,x.ship].join('|'));
+ const used=new Set(D.tx.flatMap(t=>t.amz?.keys||[]));let found=0,last;
+ for(const by of [x=>x.order+x.ship,x=>x.order+'/'+x.sub,x=>x.order,x=>x.key]){const G={};items.filter(x=>!used.has(x.key)).forEach(x=>(G[by(x)]=G[by(x)]||[]).push(x));
+  Object.values(G).forEach(g=>{if(g.some(x=>used.has(x.key)))return;const sum=cents(g.reduce((a,x)=>a+x.amt,0)),ship=day(g[0].ship),dist=t=>Math.abs(day(t.date)-ship);
+   const t=D.tx.filter(t=>!t.src&&!t.deleted&&!t.amz&&cents(t.amt+sum)===0&&/amazon|amzn/i.test(t.n+' '+t.raw)&&day(t.date)-ship>=-6&&day(t.date)-ship<=6).sort((a,b)=>dist(a)-dist(b))[0];
+   if(!t)return;t.amz={order:g[0].order,items:g.map(x=>x.name),keys:g.map(x=>x.key)};g.forEach(x=>used.add(x.key));found++;if(!last||t.date>last)last=t.date})}
+ const none=new Set(items.filter(x=>!used.has(x.key)).map(x=>x.order)).size;
+ if(last){cur=startOf(last);tab='Transactions';edit=form=null;find='';F.src=F.tcat='All';save();render()}
+ alert(`Amazon: ${found} bank charges linked. ${none} orders since your bank data begins have items with no matching charge.`)}
+const amzView=t=>t.amz?`<div class="mute">${t.amz.items.map(n=>fold(n)).join('')}</div><div><a href="https://www.amazon.com/gp/your-account/order-details?orderID=${encodeURIComponent(t.amz.order)}" target="_blank" rel="noopener">View Amazon order</a></div>`:'';
+function importCSV(text){const R=parseCSV(text);if(R[0]?.includes('ASIN'))return importAmazon(R);const w=R.findIndex(r=>r[0]==='Order Type'&&r.includes('Order ID'));if(w>=0)return importWalmart(R,w);if(R[0]?.includes('Transaction ID'))return importPayPal(R);const h=R.findIndex(r=>r[0]==='Transaction Number');
  if(h<0)return alert('This file has no "Transaction Number" header. Export CSV from Wright-Patt and try again.');
  const col=n=>R[h].indexOf(n),seen={},have=new Set([...D.tx.map(t=>t.id),...(D.del||[])]);let added=0,last;
  R.slice(h+1).forEach(r=>{const get=n=>(r[col(n)]||'').trim(),m=get('Date').split('/');if(m.length!==3)return;
@@ -164,7 +190,7 @@ function formView(t){return `<div class="row" style="margin-top:6px"><input type
 function matches(t){if(F.tcat!=='All'&&!parts(t).some(p=>inGroup(p.c,F.tcat)))return false;
  const q=find.trim().toLowerCase();if(!q)return true;
  if(/^[-−$\d.,]+$/.test(q)){const n=q.replace(/[-−$,]/g,'');return [t.amt,...parts(t).map(p=>p.a)].some(a=>Math.abs(a).toFixed(2).includes(n))}
- return [t.n,t.note,bankNote(t),...parts(t).map(p=>p.c)].join(' ').toLowerCase().includes(q)}
+ return [t.n,t.note,bankNote(t),...(t.amz?.items||[]),...parts(t).map(p=>p.c)].join(' ').toLowerCase().includes(q)}
 const shown=()=>D.tx.filter(t=>startOf(t.date)===cur&&(F.src==='All'||(F.src==='PayPal'?t.src==='pp':!t.src))&&matches(t));
 function catTotal(){if(F.tcat==='All')return'';const l=shown().filter(t=>!t.deleted&&!swapped(t));
  const v=l.reduce((x,t)=>x+parts(t).reduce((y,p)=>inGroup(p.c,F.tcat)?y+p.a*Math.sign(t.amt):y,0),0);return `<p><b>${esc(F.tcat)}</b>: ${l.length} transactions, net ${money(cents(v))} this period</p>`}
@@ -176,7 +202,7 @@ const bankNote=t=>!t.src&&t.raw.match(/Internet Access \d\d\/\d\d\/\d{4} \d\d:\d
 const notes=t=>`<div class="mute">${bankNote(t)?fold(bankNote(t),'Bank note: '):''}${t.note?fold(t.note,'Note: '):''}</div>`;
 const when=t=>t.orig?`<s>${nice(t.orig)}</s> ${nice(t.date)}`:nice(t.date);
 function txRow(t){const i=D.tx.indexOf(t);const gone=t.deleted?'deleted':swapped(t)?'replaced by PayPal':'';
- if(gone)return `<div class="item off"><div class="row"><span class="grow">${t.src==='pp'?icon+' ':''}${fold(t.n)}<div class="mute">${when(t)}, ${gone}</div>${notes(t)}</span><s>${money(t.amt)}</s><button data-act="${t.deleted?'restore':'unlink'}" data-i="${i}">${t.deleted?'Undo delete':'Unmatch'}</button></div></div>`;let h=`<div class="item"><div class="row"><span class="grow">${t.src==='pp'?icon+' ':''}${fold(t.n)}<div class="mute">${when(t)}</div>${notes(t)}</span><b class="${t.amt>0?'good':''}">${money(t.amt)}</b>`;
+ if(gone)return `<div class="item off"><div class="row"><span class="grow">${t.src==='pp'?icon+' ':''}${fold(t.n)}<div class="mute">${when(t)}, ${gone}</div>${notes(t)}</span><s>${money(t.amt)}</s><button data-act="${t.deleted?'restore':'unlink'}" data-i="${i}">${t.deleted?'Undo delete':'Unmatch'}</button></div></div>`;let h=`<div class="item"><div class="row"><span class="grow">${t.src==='pp'?icon+' ':''}${t.wm?wmIcon:''}${t.amz?'<span class="amz" role="img" aria-label="Amazon" title="Amazon">a</span> ':''}${fold(t.n)}<div class="mute">${when(t)}</div>${notes(t)}${wmLink(t)}${amzView(t)}</span><b class="${t.amt>0?'good':''}">${money(t.amt)}</b>`;
  h+=t.split?`<span class="mute">${t.split.map(p=>esc(p.c)+' '+money(p.a)).join(', ')}</span>`:`<select data-cat="${i}" aria-label="Category">${opts(D.cats,t.cat)}</select>`;
  h+=`<button data-act="split" data-i="${i}">${t.split?'Edit split':'Split'}</button><button data-act="edit" data-i="${i}">Edit</button></div>`;
  if(form===t.id)h+=formView(t);
